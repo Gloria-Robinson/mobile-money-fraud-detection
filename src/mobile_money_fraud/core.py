@@ -38,6 +38,16 @@ class TimeSplit:
     test_steps: tuple[int, ...]
 
 
+@dataclass(frozen=True)
+class RollingFold:
+    """One expanding-window train, validation, and test definition."""
+
+    index: int
+    train_steps: tuple[int, ...]
+    validation_steps: tuple[int, ...]
+    test_steps: tuple[int, ...]
+
+
 def load_paysim(csv_path: Path | str) -> pd.DataFrame:
     """Load only permitted model fields and separate evaluation fields."""
 
@@ -93,6 +103,55 @@ def chronological_split(
         validation_steps=validation_steps,
         test_steps=test_steps,
     )
+
+
+def rolling_time_folds(
+    frame: pd.DataFrame,
+    *,
+    folds: int = 4,
+    initial_train_fraction: float = 0.40,
+    validation_step_count: int = 48,
+    test_step_count: int = 48,
+) -> list[RollingFold]:
+    """Create expanding-window folds without mixing future and past steps.
+
+    Each fold trains on all history available before its validation window.
+    The threshold is selected on that validation window and evaluated on the
+    immediately following test window. Earlier test windows become historical
+    training data in later folds, as they would over time.
+    """
+
+    if folds < 1:
+        raise ValueError("folds must be at least 1")
+    if not 0 < initial_train_fraction < 1:
+        raise ValueError("initial_train_fraction must be between 0 and 1")
+    if validation_step_count < 1 or test_step_count < 1:
+        raise ValueError("validation and test windows must contain steps")
+
+    steps = tuple(sorted(int(value) for value in frame["step"].unique()))
+    initial_train_count = max(1, int(len(steps) * initial_train_fraction))
+    fold_width = validation_step_count + test_step_count
+    required_steps = initial_train_count + folds * fold_width
+    if required_steps > len(steps):
+        raise ValueError(
+            f"Requested folds need {required_steps} steps, but only "
+            f"{len(steps)} are available."
+        )
+
+    definitions: list[RollingFold] = []
+    for index in range(folds):
+        train_end = initial_train_count + index * fold_width
+        validation_end = train_end + validation_step_count
+        test_end = validation_end + test_step_count
+        definitions.append(
+            RollingFold(
+                index=index + 1,
+                train_steps=steps[:train_end],
+                validation_steps=steps[train_end:validation_end],
+                test_steps=steps[validation_end:test_end],
+            )
+        )
+    return definitions
 
 
 def add_model_features(frame: pd.DataFrame) -> pd.DataFrame:

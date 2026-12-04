@@ -20,6 +20,7 @@ RESULTS = REPOSITORY / "results/latest"
 METRICS_PATH = RESULTS / "metrics.json"
 PREDICTIONS_PATH = RESULTS / "test_predictions.csv.gz"
 CURVE_PATH = RESULTS / "validation_capacity_curve.csv"
+BACKTEST_PATH = REPOSITORY / "results/backtests/rolling_metrics.csv"
 
 st.set_page_config(page_title="Mobile-Money Fraud Review Lab", page_icon="🔎", layout="wide")
 
@@ -176,4 +177,54 @@ st.dataframe(pd.DataFrame(runtime_rows), width="stretch", hide_index=True)
 st.write(f"Peak experiment process memory: **{metrics['peak_process_memory_mb']:.1f} MiB**")
 sampling = metrics["training_sampling"]
 st.write(f"Training rows used: **{sampling['sample_rows']:,} of {sampling['source_rows']:,}**. Sampling: `{sampling['method']}`. Validation and test were not fraud-enriched.")
+
+st.header("4. Stability across time")
+if BACKTEST_PATH.exists():
+    backtests = pd.read_csv(BACKTEST_PATH)
+    model_backtests = backtests.loc[
+        backtests["model"].isin(["logistic_regression", "xgboost"])
+    ].copy()
+    model_backtests["Model"] = (
+        model_backtests["model"].str.replace("_", " ").str.title()
+    )
+    workload_chart = px.line(
+        model_backtests,
+        x="fold",
+        y="test_alerts_per_10000",
+        color="Model",
+        markers=True,
+        labels={
+            "fold": "Later test window",
+            "test_alerts_per_10000": "Actual test alerts per 10,000",
+        },
+        title="Does one validation-selected threshold keep the review queue stable?",
+    )
+    workload_chart.add_hline(
+        y=float(metrics["review_policy"]["final_budget_per_10000"]),
+        line_dash="dash",
+        annotation_text="Intended review budget",
+    )
+    st.plotly_chart(workload_chart, width="stretch")
+
+    recall_chart = px.line(
+        model_backtests,
+        x="fold",
+        y="test_recall",
+        color="Model",
+        markers=True,
+        labels={"fold": "Later test window", "test_recall": "Fraud recall"},
+        title="Fraud recall across rolling test windows",
+    )
+    st.plotly_chart(recall_chart, width="stretch")
+    st.caption(
+        "Each fold learns from earlier history, selects its threshold on the next "
+        "validation window, and evaluates on the immediately following period. "
+        "This is a secondary stability analysis and does not replace the original "
+        "held-out test result."
+    )
+else:
+    st.info(
+        "Rolling backtest results are not present yet. Run "
+        "`python rolling_backtest.py`, then refresh the dashboard."
+    )
 

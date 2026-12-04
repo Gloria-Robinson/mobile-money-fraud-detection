@@ -6,6 +6,7 @@ from mobile_money_fraud.core import (
     add_model_features,
     binary_metrics,
     chronological_split,
+    rolling_time_folds,
     select_training_sample,
     threshold_for_review_capacity,
 )
@@ -68,4 +69,31 @@ def test_binary_metrics_counts_false_alerts_and_missed_fraud():
     assert metrics["confusion_matrix"] == [[1, 1], [1, 1]]
     assert metrics["precision"] == 0.5
     assert metrics["recall"] == 0.5
+
+
+def test_rolling_folds_are_ordered_and_expand_training_history():
+    frame = pd.DataFrame(
+        {
+            "step": range(1, 41),
+            "type": ["PAYMENT"] * 40,
+            "amount": [10.0] * 40,
+            "isFraud": [0] * 40,
+            "isFlaggedFraud": [0] * 40,
+        }
+    )
+    folds = rolling_time_folds(
+        frame,
+        folds=3,
+        initial_train_fraction=0.25,
+        validation_step_count=5,
+        test_step_count=5,
+    )
+
+    assert len(folds) == 3
+    for fold in folds:
+        assert max(fold.train_steps) < min(fold.validation_steps)
+        assert max(fold.validation_steps) < min(fold.test_steps)
+        assert set(fold.train_steps).isdisjoint(fold.validation_steps)
+        assert set(fold.validation_steps).isdisjoint(fold.test_steps)
+    assert len(folds[0].train_steps) < len(folds[1].train_steps) < len(folds[2].train_steps)
 

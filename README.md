@@ -56,9 +56,10 @@ particularly useful finding is **review-workload drift**: thresholds chosen for
 later test period. Review capacity therefore needs temporal monitoring rather
 than a one-time threshold choice.
 
-Total local experiment runtime was 3.77 seconds after installation and peak
-process memory was 590.7 MiB on the stated Mac. These are one sampled synthetic
-baseline, not evidence of production performance.
+The reference development run took 3.77 seconds after installation and used
+590.7 MiB peak process memory. Runtime depends on the operating system, hardware
+and package versions. These are one sampled synthetic baseline, not evidence of
+production performance.
 
 ## Why this project is different
 
@@ -132,6 +133,7 @@ an existing rule, so it is evaluated separately rather than used as a feature.
 ```text
 .
 ├── train.py                     # Reproducible experiment
+├── rolling_backtest.py          # Expanding-window stability analysis
 ├── dashboard.py                 # Interactive review dashboard
 ├── requirements.txt             # Baseline and dashboard dependencies
 ├── requirements-local.txt       # Separate optional Kumo environment
@@ -140,6 +142,7 @@ an existing rule, so it is evaluated separately rather than used as a feature.
 ├── tests/test_core.py           # Leakage and evaluation tests
 ├── docs/
 │   ├── DEMO_SCRIPT.md           # Two-minute walkthrough
+│   ├── LEARNING_GUIDE.md        # Plain-language project explanation
 │   └── SUBMISSION.md            # Submission-ready description
 └── scripts/                     # Optional Kumo feasibility checks
 ```
@@ -151,18 +154,39 @@ artifacts/latest/
 results/latest/
 ```
 
-## Setup on this Mac
+## Installation
 
-The project is prepared for Python 3.12 on Apple silicon. The baseline is
-CPU-first; an NVIDIA GPU is not required.
+The baseline is CPU-first and does not require an NVIDIA GPU. Use Python 3.11
+or 3.12. Clone the repository, enter it, and create an isolated environment:
 
 ```bash
-cd /Users/glembo/personal/mobile-money-fraud-detection
-python3.12 -m venv .venv
+git clone https://github.com/Gloria-Robinson/mobile-money-fraud-detection.git
+cd mobile-money-fraud-detection
+python3 -m venv .venv
+```
+
+Activate it on macOS or Linux:
+
+```bash
 source .venv/bin/activate
+```
+
+Activate it on Windows PowerShell:
+
+```powershell
+.venv\Scripts\Activate.ps1
+```
+
+Then install the dependencies on any platform:
+
+```bash
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
+
+If XGBoost reports that `libomp.dylib` is missing on macOS, install the OpenMP
+runtime with `brew install libomp`. This is an XGBoost platform dependency, not
+a requirement to use a GPU.
 
 ## Test the research logic
 
@@ -207,6 +231,49 @@ Outputs:
 Do not present a smoke run as a full-scale result. The report records whether
 training was sampled.
 
+## Run the rolling temporal backtest
+
+The baseline above has one train/validation/test split. A single split cannot
+show whether the model and review queue remain stable across multiple later
+periods. The rolling analysis uses four expanding windows:
+
+```text
+earlier history → validation threshold → immediately following test window
+```
+
+Run it with:
+
+```bash
+python rolling_backtest.py \
+  --folds 4 \
+  --max-train-rows 100000 \
+  --review-budget-per-10000 100
+```
+
+It saves `results/backtests/rolling_metrics.csv` and `summary.json`. These are
+secondary stability results; they do not replace the original held-out test.
+After running it, the dashboard adds a fourth section showing review workload
+and recall across time.
+
+### Measured rolling result
+
+The reference four-fold run used a naturally sampled maximum of 100,000
+training transactions per fold. Each validation threshold targeted 100 reviews
+per 10,000 transactions.
+
+| Stability metric across four test windows | Logistic regression | XGBoost |
+|---|---:|---:|
+| Mean average precision | 0.1840 | 0.2791 |
+| Mean recall | 29.57% | 42.67% |
+| Minimum test alerts per 10,000 | 22.68 | 98.57 |
+| Maximum test alerts per 10,000 | 361.37 | 262.13 |
+
+The wide queue-size ranges confirm that a threshold chosen once does not
+guarantee a stable future review workload. XGBoost was more stable than logistic
+regression in this particular analysis, but its queue still exceeded twice the
+intended budget in one window. These are secondary synthetic results, not a
+production performance claim.
+
 ## Open the dashboard
 
 ```bash
@@ -226,6 +293,8 @@ The dashboard shows no fabricated values when experiment outputs are absent.
 ## Demonstration and submission
 
 - [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) provides a two-minute walkthrough.
+- [`docs/LEARNING_GUIDE.md`](docs/LEARNING_GUIDE.md) explains the project without
+  assuming machine-learning knowledge.
 - [`docs/SUBMISSION.md`](docs/SUBMISSION.md) provides the project abstract.
 
 ## Limitations
@@ -237,13 +306,20 @@ The dashboard shows no fabricated values when experiment outputs are absent.
 - Features intentionally omit customer history and network relationships.
 - Model probabilities are not evidence and may not be calibrated.
 
-## Next research steps
+## Roadmap and unfinished work
 
-1. Add rolling temporal backtests to measure stability.
-2. Add non-identifying historical velocity features using past events only.
-3. Study probability calibration and cost-sensitive threshold policies.
-4. Compare Kumo Tabular with XGBoost on matched historical examples if local
-   compatibility or NVIDIA API access becomes available.
-5. Validate the design on another public synthetic dataset before considering
-   any governed real-world research.
+- [x] Build and test the chronological logistic-regression/XGBoost baseline.
+- [x] Add a review-capacity dashboard with no fabricated fallback results.
+- [x] Add rolling temporal backtests to measure stability across later periods.
+- [ ] Add non-identifying historical velocity features using past events only.
+- [ ] Study probability calibration and cost-sensitive threshold policies.
+- [ ] Run a fair Kumo Tabular comparison on matched historical examples. The
+  current Kumo scripts are feasibility checks only; no Kumo result is claimed.
+- [ ] Validate the design on a second public synthetic dataset.
+- [ ] Create a teaching-focused Kaggle notebook from the tested pipeline.
+- [ ] Optionally host the dashboard publicly. The current Streamlit app runs
+  locally and is not a production service.
+
+Real customer data and automatic payment blocking are intentionally outside
+this project's scope.
 
